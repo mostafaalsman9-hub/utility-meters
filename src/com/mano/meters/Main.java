@@ -2,6 +2,8 @@ package com.mano.meters;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -18,144 +20,171 @@ import java.util.*;
 public class Main extends Activity {
     static final int BG = Color.parseColor("#0A0F1E"), CARD = Color.parseColor("#151D38"), ACC = Color.parseColor("#FACC15"),
             TXT = Color.parseColor("#F3F5FD"), SUB = Color.parseColor("#8F9BB8"), GRN = Color.parseColor("#4ADE80"), RD = Color.parseColor("#F87171"), DEEP = Color.parseColor("#1E2D66");
-    static final String[] NM = {"⚡ كهرباء", "💧 مياه", "🔥 غاز"};
-    static final String[] UN = {"kWh", "م³", "م³"};
-    int[] cur = new int[3];
-    SharedPreferences sp; JSONObject all; LinearLayout body, tabs; int tab = 0;
+    SharedPreferences sp; JSONObject db; LinearLayout body; Set<Integer> open = new HashSet<>();
+    SimpleDateFormat DF = new SimpleDateFormat("d/M/yyyy", Locale.US);
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
     GradientDrawable bg(int c, int r) { GradientDrawable g = new GradientDrawable(); g.setColor(c); g.setCornerRadius(dp(r)); return g; }
     TextView tv(String s, int size, int color, boolean bold) { TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); if (bold) t.setTypeface(Typeface.DEFAULT_BOLD); return t; }
     LinearLayout.LayoutParams lp(int top) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.topMargin = dp(top); return p; }
-    String f1(double v) { return String.format(Locale.US, "%,.1f", v); }
-    void save() { sp.edit().putString("all", all.toString()).apply(); render(); }
-    String key(int t, int i) { return i == 0 ? "m" + t : "m" + t + "_" + i; }
-    JSONArray people() { String k = "pp" + tab; JSONArray a = all.optJSONArray(k); if (a == null) { a = new JSONArray(); a.put("أنا"); try { all.put(k, a); } catch (Exception e) {} } return a; }
-    JSONArray arrOf(int t, int i) { String k = key(t, i); JSONArray a = all.optJSONArray(k); if (a == null) { a = new JSONArray(); try { all.put(k, a); } catch (Exception e) {} } return a; }
-    JSONArray arr() { return arrOf(tab, cur[tab]); }
-    double[] last(JSONArray a) { int n = a.length(); if (n < 2) return null; JSONObject l = a.optJSONObject(n - 1), p = a.optJSONObject(n - 2); double use = l.optDouble("v") - p.optDouble("v"); double days = Math.max(1, (l.optLong("t") - p.optLong("t")) / 86400000.0); return new double[]{use, days}; }
+    String n(double v) { return v == Math.rint(v) ? String.format(Locale.US, "%,.0f", v) : String.format(Locale.US, "%,.2f", v); }
+    void save() { sp.edit().putString("v2", db.toString()).apply(); render(); }
+    JSONArray people() { return db.optJSONArray("people"); }
+    long dayStart(long t) { Calendar c = Calendar.getInstance(); c.setTimeInMillis(t); c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0); return c.getTimeInMillis(); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b); sp = getSharedPreferences("d", 0);
-        try { all = new JSONObject(sp.getString("all", "{}")); } catch (Exception e) { all = new JSONObject(); }
+        try { db = new JSONObject(sp.getString("v2", "")); } catch (Exception e) { db = migrate(); sp.edit().putString("v2", db.toString()).apply(); }
         ScrollView sv = new ScrollView(this); sv.setBackgroundColor(BG); sv.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setPadding(dp(16), dp(40), dp(16), dp(40)); sv.addView(c);
-        c.addView(tv("🔢 عدّاداتي", 30, ACC, true));
-        c.addView(tv("سجل قراءة العداد واعرف استهلاكك وتكلفته", 14, SUB, false));
-        tabs = new LinearLayout(this); c.addView(tabs, lp(12));
+        c.addView(tv("⚡ عدّاداتي", 30, ACC, true));
+        c.addView(tv("حساب استهلاك الكهرباء وفلوس كل شخص", 14, SUB, false));
         body = new LinearLayout(this); body.setOrientation(LinearLayout.VERTICAL); c.addView(body, lp(10));
         setContentView(sv); render();
     }
 
-    void render() {
-        tabs.removeAllViews();
-        for (int i = 0; i < 3; i++) { final int k = i; TextView t = tv(NM[i], 14, tab == i ? Color.BLACK : TXT, true); t.setPadding(dp(14), dp(10), dp(14), dp(10)); t.setBackground(bg(tab == i ? ACC : CARD, 14)); LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.setMarginEnd(dp(6)); t.setOnClickListener(v -> { tab = k; render(); }); tabs.addView(t, p); }
-        body.removeAllViews(); JSONArray pl = people(); if (cur[tab] >= pl.length()) cur[tab] = 0; JSONArray a = arr(); int n = a.length(); String u = UN[tab];
-        HorizontalScrollView hs = new HorizontalScrollView(this); LinearLayout pr0 = new LinearLayout(this); hs.addView(pr0);
-        for (int i = 0; i < pl.length(); i++) { final int k = i; TextView t = tv("👤 " + pl.optString(i), 14, cur[tab] == i ? Color.BLACK : TXT, true); t.setPadding(dp(12), dp(8), dp(12), dp(8)); t.setBackground(bg(cur[tab] == i ? GRN : CARD, 14)); LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, -2); q.setMarginEnd(dp(6)); t.setOnClickListener(v -> { cur[tab] = k; render(); }); t.setOnLongClickListener(v -> { personMenu(k); return true; }); pr0.addView(t, q); }
-        TextView ap = tv("＋ شخص", 14, ACC, true); ap.setPadding(dp(12), dp(8), dp(12), dp(8)); ap.setBackground(bg(CARD, 14)); ap.setOnClickListener(v -> addPerson()); pr0.addView(ap);
-        body.addView(hs);
-        if (pl.length() > 1) {
-            double tot = 0, tc = 0, mx = -1, mn = 1e18; int nc = 0; String mxn = "", mnn = ""; StringBuilder sb = new StringBuilder(); boolean any = false;
-            for (int i = 0; i < pl.length(); i++) { double[] r = last(arrOf(tab, i)); if (r != null) { any = true; tot += r[0]; sb.append(pl.optString(i)).append(": ").append(f1(r[0])).append(" ").append(u); if (hasCost(tab, i)) { double c = costOf(tab, i, r[0]); sb.append("  =  ").append(f1(c)).append(" ج.م"); tc += c; if (c > mx) { mx = c; mxn = pl.optString(i); } if (c < mn) { mn = c; mnn = pl.optString(i); } nc++; } sb.append("\n"); } }
-            if (any) { LinearLayout g = new LinearLayout(this); g.setOrientation(LinearLayout.VERTICAL); g.setPadding(dp(14), dp(12), dp(14), dp(12)); g.setBackground(bg(CARD, 14)); g.addView(tv("إجمالي استهلاك الكل (آخر فترة لكل شخص)", 12, SUB, false)); g.addView(tv(f1(tot) + " " + u, 22, GRN, true), lp(2)); g.addView(tv(sb.toString().trim(), 13, TXT, false), lp(4)); if (nc > 0) g.addView(tv("إجمالي التكلفة: " + f1(tc) + " ج.م", 14, GRN, true), lp(4)); if (nc > 1) g.addView(tv("الفرق بين الأعلى (" + mxn + ") والأقل (" + mnn + "): " + f1(mx - mn) + " ج.م", 13, ACC, true), lp(2)); body.addView(g, lp(10)); }
-        }
-        TextView add = tv("＋ قراءة جديدة لـ " + pl.optString(cur[tab]), 16, Color.BLACK, true); add.setGravity(Gravity.CENTER); add.setPadding(dp(14), dp(14), dp(14), dp(14)); add.setBackground(bg(ACC, 16)); add.setOnClickListener(v -> addR()); body.addView(add);
-        double price = priceOf(tab, cur[tab]); JSONArray trs = tiersOf(tab, cur[tab]);
-        TextView pr = tv("💰 " + priceDesc(tab, cur[tab]) + "   (دوس للتعديل)", 14, ACC, true); pr.setPadding(dp(14), dp(12), dp(14), dp(12)); pr.setBackground(bg(CARD, 12)); pr.setOnClickListener(v -> priceMenu()); body.addView(pr, lp(10));
-        if (n == 0) { body.addView(tv("اكتب قراءة العداد الحالية للشخص المختار. وبعد قراءتين يحسب الاستهلاك بينهم ومتوسطه اليومي والتكلفة.", 14, SUB, false), lp(14)); return; }
-        if (n >= 2) {
-            JSONObject l = a.optJSONObject(n - 1), p = a.optJSONObject(n - 2); double use = l.optDouble("v") - p.optDouble("v"); double days = Math.max(1, (l.optLong("t") - p.optLong("t")) / 86400000.0);
-            LinearLayout s = new LinearLayout(this); s.setOrientation(LinearLayout.VERTICAL); s.setPadding(dp(16), dp(16), dp(16), dp(16)); s.setBackground(bg(DEEP, 20));
-            s.addView(tv("آخر فترة", 13, SUB, false)); s.addView(tv(f1(use) + " " + u, 30, TXT, true), lp(2));
-            s.addView(tv("المتوسط اليومي: " + f1(use / days) + " " + u + "   •   " + (int) Math.round(days) + " يوم", 14, ACC, true), lp(4));
-            if (hasCost(tab, cur[tab])) { s.addView(tv("التكلفة التقريبية: " + f1(costOf(tab, cur[tab], use)) + " ج.م   •   الشهري المتوقع: " + f1(costOf(tab, cur[tab], use / days * 30)) + " ج.م", 14, GRN, true), lp(4)); if (trs.length() > 0) s.addView(tv(tierBreak(trs, use, u), 12, TXT, false), lp(4)); }
-            if (n >= 3) { JSONObject p2 = a.optJSONObject(n - 3); double pu = p.optDouble("v") - p2.optDouble("v"), pd = Math.max(1, (p.optLong("t") - p2.optLong("t")) / 86400000.0); double ch = (use / days) / Math.max(0.0001, pu / pd) * 100 - 100; s.addView(tv((ch >= 0 ? "▲ زاد " : "▼ قل ") + f1(Math.abs(ch)) + "% عن الفترة اللي قبلها (بالمتوسط اليومي)", 13, ch > 5 ? RD : ch < -5 ? GRN : SUB, true), lp(4)); }
-            body.addView(s, lp(12));
-        }
-        body.addView(tv("القراءات", 16, TXT, true), lp(16));
-        SimpleDateFormat f = new SimpleDateFormat("d/M/yyyy", Locale.US);
-        for (int i = n - 1; i >= 0; i--) { final int k = i; JSONObject o = a.optJSONObject(i); String d = i > 0 ? "   (+" + f1(o.optDouble("v") - a.optJSONObject(i - 1).optDouble("v")) + ")" : "";
-            TextView t = tv(f1(o.optDouble("v")) + d + "   •   " + f.format(new Date(o.optLong("t"))), 14, TXT, false); t.setPadding(dp(14), dp(11), dp(14), dp(11)); t.setBackground(bg(CARD, 12));
-            t.setOnLongClickListener(x -> { new AlertDialog.Builder(this).setMessage("حذف القراءة؟").setPositiveButton("حذف", (y, w) -> { arr().remove(k); save(); }).setNegativeButton("إلغاء", null).show(); return true; }); body.addView(t, lp(6)); }
-        body.addView(tv("التكلفة بسعر ثابت أو بالشرائح اللي بتحددها أنت (الأرقام من عندك، التطبيق مش بيعرف الأسعار الرسمية). ضغطة طويلة تحذف.", 12, SUB, false), lp(14));
-    }
-
-    void addR() {
-        final JSONArray a = arr(); double last = a.length() > 0 ? a.optJSONObject(a.length() - 1).optDouble("v") : 0;
-        final EditText e = new EditText(this); e.setHint("قراءة العداد" + (last > 0 ? " (آخر: " + f1(last) + ")" : "")); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setSingleLine(true);
-        LinearLayout f = new LinearLayout(this); f.setPadding(dp(20), dp(10), dp(20), 0); f.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        final double lv = last;
-        new AlertDialog.Builder(this).setTitle("قراءة " + NM[tab] + " - " + people().optString(cur[tab])).setView(f).setPositiveButton("حفظ", (x, w) -> { try { double v = Double.parseDouble(e.getText().toString().trim()); if (v < 0 || (a.length() > 0 && v < lv)) { Toast.makeText(this, "القراءة لازم تكون أكبر من أو تساوي آخر قراءة", Toast.LENGTH_LONG).show(); return; } JSONObject o = new JSONObject(); o.put("v", v); o.put("t", System.currentTimeMillis()); a.put(o); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب رقم", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
-    }
-
-    void addPerson() {
-        final EditText e = new EditText(this); e.setHint("اسم الشخص"); e.setSingleLine(true);
-        LinearLayout f = new LinearLayout(this); f.setPadding(dp(20), dp(10), dp(20), 0); f.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        new AlertDialog.Builder(this).setTitle("إضافة شخص").setView(f).setPositiveButton("حفظ", (x, w) -> { String nm = e.getText().toString().trim(); if (nm.isEmpty()) return; people().put(nm); cur[tab] = people().length() - 1; save(); }).setNegativeButton("إلغاء", null).show();
-    }
-
-    void personMenu(final int k) {
-        new AlertDialog.Builder(this).setTitle(people().optString(k)).setItems(new String[]{"تغيير الاسم", "حذف الشخص وقراءاته"}, (d, which) -> {
-            if (which == 0) {
-                final EditText e = new EditText(this); e.setText(people().optString(k)); e.setSingleLine(true);
-                LinearLayout f = new LinearLayout(this); f.setPadding(dp(20), dp(10), dp(20), 0); f.addView(e, new LinearLayout.LayoutParams(-1, -2));
-                new AlertDialog.Builder(this).setTitle("تغيير الاسم").setView(f).setPositiveButton("حفظ", (x, w) -> { String nm = e.getText().toString().trim(); if (nm.isEmpty()) return; try { people().put(k, nm); } catch (Exception ex) {} save(); }).setNegativeButton("إلغاء", null).show();
-            } else {
-                if (people().length() < 2) { Toast.makeText(this, "لازم يفضل شخص واحد على الأقل", Toast.LENGTH_SHORT).show(); return; }
-                new AlertDialog.Builder(this).setMessage("حذف " + people().optString(k) + " وكل قراءاته؟").setPositiveButton("حذف", (x, w) -> {
-                    JSONArray pl = people(), np = new JSONArray(); int cnt = pl.length();
-                    try { for (int i = 0; i < cnt; i++) if (i != k) np.put(pl.optString(i));
-                        JSONArray[] rs = new JSONArray[cnt]; for (int i = 0; i < cnt; i++) rs[i] = arrOf(tab, i);
-                        int j = 0; for (int i = 0; i < cnt; i++) { if (i == k) continue; all.put(key(tab, j), rs[i]); j++; }
-                        all.remove(key(tab, cnt - 1)); for (String pf : new String[]{"pr", "tr"}) { Object[] vs = new Object[cnt]; for (int i = 0; i < cnt; i++) vs[i] = all.opt(pf + tab + "_" + i); for (int i = 0; i < cnt; i++) all.remove(pf + tab + "_" + i); int jj = 0; for (int i = 0; i < cnt; i++) { if (i == k) continue; if (vs[i] != null) all.put(pf + tab + "_" + jj, vs[i]); jj++; } } if (cnt - 1 == 0) {} all.put("pp" + tab, np); cur[tab] = 0; } catch (Exception ex) {}
-                    save(); }).setNegativeButton("إلغاء", null).show();
+    // نقل بيانات النسخة 1.x: كل فرق بين قراءتين يتحول لاستهلاك بسعر الشخص
+    JSONObject migrate() {
+        JSONObject d = new JSONObject();
+        try {
+            JSONObject old = new JSONObject(sp.getString("all", "{}")); JSONArray np = new JSONArray(); long first = 0;
+            JSONArray names = old.optJSONArray("pp0"); int cnt = names != null ? names.length() : (old.optJSONArray("m0") != null ? 1 : 0);
+            for (int i = 0; i < cnt; i++) {
+                JSONObject p = new JSONObject(); p.put("n", names != null ? names.optString(i) : "أنا");
+                double pr = old.optDouble("pr0_" + i, 0); if (pr <= 0) pr = old.optDouble("p0", 0); p.put("price", pr);
+                JSONArray rs = old.optJSONArray(i == 0 ? "m0" : "m0_" + i), es = new JSONArray();
+                if (rs != null) for (int k = 1; k < rs.length(); k++) { JSONObject a = rs.optJSONObject(k - 1), z = rs.optJSONObject(k); JSONObject e = new JSONObject(); e.put("f", a.optDouble("v")); e.put("to", z.optDouble("v")); e.put("k", z.optDouble("v") - a.optDouble("v")); e.put("p", pr); e.put("t", z.optLong("t")); es.put(e); if (first == 0 || z.optLong("t") < first) first = z.optLong("t"); }
+                p.put("e", es); p.put("pay", new JSONArray()); np.put(p);
             }
-        }).show();
+            d.put("people", np); d.put("start", dayStart(first > 0 ? first : System.currentTimeMillis()));
+        } catch (Exception e) { try { d.put("people", new JSONArray()); d.put("start", dayStart(System.currentTimeMillis())); } catch (Exception x) {} }
+        return d;
     }
 
-    double priceOf(int t, int i) { double p = all.optDouble("pr" + t + "_" + i, 0); return p > 0 ? p : all.optDouble("p" + t, 0); }
-    JSONArray tiersOf(int t, int i) { JSONArray a = all.optJSONArray("tr" + t + "_" + i); if (a != null && a.length() > 0) return a; a = all.optJSONArray("tr" + t + "_d"); return a == null ? new JSONArray() : a; }
-    boolean hasCost(int t, int i) { return tiersOf(t, i).length() > 0 || priceOf(t, i) > 0; }
-    double costOf(int t, int i, double use) {
-        JSONArray tr = tiersOf(t, i); if (tr.length() == 0) return use * priceOf(t, i);
-        double c = 0, covered = 0;
-        for (int k = 0; k < tr.length(); k++) { JSONObject o = tr.optJSONObject(k); double f = o.optDouble("f"), to = o.has("to") ? o.optDouble("to") : 1e18; double amt = Math.max(0, Math.min(use, to) - f); c += amt * o.optDouble("p"); covered = Math.max(covered, Math.min(use, to)); }
-        return c;
+    // [إجمالي كيلو، إجمالي تكلفة، مدفوع، كيلو غير مسدد، المتبقي]
+    double[] calc(JSONObject p) {
+        long st = db.optLong("start"); List<JSONObject> es = new ArrayList<>(); JSONArray ea = p.optJSONArray("e"); double kw = 0, cost = 0, paid = 0;
+        for (int i = 0; i < ea.length(); i++) { JSONObject e = ea.optJSONObject(i); if (e.optLong("t") >= st) es.add(e); }
+        Collections.sort(es, (a, b) -> Long.compare(a.optLong("t"), b.optLong("t")));
+        JSONArray pa = p.optJSONArray("pay"); for (int i = 0; i < pa.length(); i++) if (pa.optJSONObject(i).optLong("t") >= st) paid += pa.optJSONObject(i).optDouble("a");
+        double pool = paid, unk = 0;
+        for (JSONObject e : es) { double k = e.optDouble("k"), pr = e.optDouble("p"), c = k * pr; kw += k; cost += c; if (pool >= c) pool -= c; else { double rem = c - pool; pool = 0; unk += pr > 0 ? rem / pr : 0; } }
+        return new double[]{kw, cost, paid, unk, cost - paid};
     }
-    String tierBreak(JSONArray tr, double use, String u) {
-        StringBuilder sb = new StringBuilder("الشرائح:"); double uncovered = use;
-        for (int k = 0; k < tr.length(); k++) { JSONObject o = tr.optJSONObject(k); double f = o.optDouble("f"), to = o.has("to") ? o.optDouble("to") : 1e18; double amt = Math.max(0, Math.min(use, to) - f); sb.append("\n").append(f1(f)).append("-").append(o.has("to") ? f1(to) : "∞").append(" ").append(u).append(" @ ").append(f1(o.optDouble("p"))).append(" : ").append(f1(amt)).append(" ").append(u).append(" = ").append(f1(amt * o.optDouble("p"))).append(" ج.م"); }
-        return sb.toString();
+
+    String status(double rem) { return rem > 0.005 ? "عليه " + n(rem) + " ج.م" : rem < -0.005 ? "فاضل له " + n(-rem) + " ج.م" : "خالص ✅"; }
+
+    String personReport(JSONObject p) {
+        double[] r = calc(p); String nm = p.optString("n"); StringBuilder s = new StringBuilder();
+        s.append("تقرير الكهرباء - ").append(nm).append("\nمن ").append(DF.format(new Date(db.optLong("start")))).append(" إلى ").append(DF.format(new Date())).append("\n");
+        s.append("الاستهلاك: ").append(n(r[0])).append(" كيلووات ساعة\nإجمالي المطلوب: ").append(n(r[1])).append(" ج.م\nالمدفوع: ").append(n(r[2])).append(" ج.م\n");
+        if (r[4] > 0.005) s.append(nm).append(" متأخر في الدفع: عليه ").append(n(r[4])).append(" ج.م (").append(n(r[3])).append(" كيلووات غير مسددة)");
+        else if (r[4] < -0.005) s.append("الحالة: فاضل له ").append(n(-r[4])).append(" ج.م"); else s.append("الحالة: خالص");
+        return s.toString();
     }
-    String priceDesc(int t, int i) {
-        JSONArray tr = tiersOf(t, i); String u = UN[t];
-        if (tr.length() > 0) return "شرائح (" + tr.length() + ") " + (all.optJSONArray("tr" + t + "_" + i) != null && all.optJSONArray("tr" + t + "_" + i).length() > 0 ? "لـ " + people().optString(i) : "لكل الأشخاص");
-        double p = priceOf(t, i); if (p <= 0) return "سعر الوحدة: غير محدد";
-        return "سعر الوحدة: " + f1(p) + " ج.م/" + u + (all.optDouble("pr" + t + "_" + i, 0) > 0 ? " (لـ " + people().optString(i) + ")" : " (لكل الأشخاص)");
+
+    String ownerReport() {
+        JSONArray pl = people(); double kw = 0, cost = 0, paid = 0, dueK = 0, dueM = 0, credit = 0; StringBuilder late = new StringBuilder();
+        for (int i = 0; i < pl.length(); i++) { double[] r = calc(pl.optJSONObject(i)); kw += r[0]; cost += r[1]; paid += r[2]; if (r[4] > 0.005) { dueM += r[4]; dueK += r[3]; late.append("\n• ").append(pl.optJSONObject(i).optString("n")).append(": ").append(n(r[3])).append(" كيلووات = ").append(n(r[4])).append(" ج.م"); } else if (r[4] < -0.005) credit += -r[4]; }
+        StringBuilder s = new StringBuilder("تقرير المالك\nمن " + DF.format(new Date(db.optLong("start"))) + " إلى " + DF.format(new Date()) + "\n");
+        s.append("إجمالي الاستهلاك: ").append(n(kw)).append(" كيلووات ساعة\nإجمالي الفلوس: ").append(n(cost)).append(" ج.م\nتم تحصيله: ").append(n(paid)).append(" ج.م\n");
+        s.append("المطلوب جمعه: ").append(n(dueK)).append(" كيلووات  /  ").append(n(dueM)).append(" ج.م"); if (late.length() > 0) s.append(late);
+        if (credit > 0.005) s.append("\nرصيد زيادة للناس: ").append(n(credit)).append(" ج.م");
+        return s.toString();
+    }
+
+    void showReport(String title, final String text) {
+        ScrollView s = new ScrollView(this); TextView t = tv(text, 15, Color.BLACK, false); t.setTextIsSelectable(true); t.setPadding(dp(20), dp(10), dp(20), dp(10)); s.addView(t);
+        new AlertDialog.Builder(this).setTitle(title).setView(s).setPositiveButton("مشاركة", (x, w) -> { Intent i = new Intent(Intent.ACTION_SEND); i.setType("text/plain"); i.putExtra(Intent.EXTRA_TEXT, text); startActivity(Intent.createChooser(i, "مشاركة التقرير")); }).setNegativeButton("إغلاق", null).show();
+    }
+
+    void render() {
+        body.removeAllViews(); JSONArray pl = people();
+        TextView sd = tv("📅 بداية الحساب: " + DF.format(new Date(db.optLong("start"))) + "  (دوس للتغيير، تقدر تختار تاريخ قديم)", 14, ACC, true); sd.setPadding(dp(14), dp(12), dp(14), dp(12)); sd.setBackground(bg(CARD, 12)); sd.setOnClickListener(v -> pickDate(db.optLong("start"), t -> { try { db.put("start", dayStart(t)); } catch (Exception e) {} save(); })); body.addView(sd);
+        TextView ap = tv("＋ إضافة شخص", 16, Color.BLACK, true); ap.setGravity(Gravity.CENTER); ap.setPadding(dp(14), dp(14), dp(14), dp(14)); ap.setBackground(bg(ACC, 16)); ap.setOnClickListener(v -> addPerson()); body.addView(ap, lp(10));
+        if (pl.length() == 0) { body.addView(tv("ضيف أول شخص بسعر الكيلو بتاعه، وبعدها سجّل استهلاكه (من كيلو كذا لكيلو كذا) ودفعاته.", 14, SUB, false), lp(14)); return; }
+        double dueK = 0, dueM = 0;
+        for (int i = 0; i < pl.length(); i++) { double[] r = calc(pl.optJSONObject(i)); if (r[4] > 0.005) { dueM += r[4]; dueK += r[3]; } }
+        LinearLayout o = new LinearLayout(this); o.setOrientation(LinearLayout.VERTICAL); o.setPadding(dp(16), dp(16), dp(16), dp(16)); o.setBackground(bg(DEEP, 20));
+        o.addView(tv("المطلوب جمعه من الكل", 13, SUB, false)); o.addView(tv(n(dueM) + " ج.م", 30, TXT, true), lp(2)); o.addView(tv(n(dueK) + " كيلووات ساعة", 15, ACC, true), lp(2));
+        TextView orp = tv("📄 تقرير المالك", 14, Color.BLACK, true); orp.setPadding(dp(12), dp(8), dp(12), dp(8)); orp.setBackground(bg(ACC, 12)); orp.setOnClickListener(v -> showReport("تقرير المالك", ownerReport())); o.addView(orp, lp(8));
+        body.addView(o, lp(12));
+        for (int i = 0; i < pl.length(); i++) personCard(i);
+        body.addView(tv("سعر الكيلو بيفضل ثابت لكل شخص لحد ما تغيّره، والتغيير بيأثر على الاستهلاك الجديد بس. الدفعات بتتخصم من الأقدم. اضغط على اسم الشخص لتفاصيله، وضغطة طويلة للتعديل أو الحذف.", 12, SUB, false), lp(14));
+    }
+
+    void personCard(final int idx) {
+        final JSONObject p = people().optJSONObject(idx); double[] r = calc(p);
+        LinearLayout c = new LinearLayout(this); c.setOrientation(LinearLayout.VERTICAL); c.setPadding(dp(14), dp(14), dp(14), dp(14)); c.setBackground(bg(CARD, 16));
+        TextView h = tv("👤 " + p.optString("n"), 18, TXT, true); c.addView(h);
+        c.setOnClickListener(v -> { if (!open.add(idx)) open.remove(idx); render(); });
+        c.setOnLongClickListener(v -> { personMenu(idx); return true; });
+        c.addView(tv("💰 سعر الكيلو: " + n(p.optDouble("price")) + " ج.م  (دوس هنا لتغييره)", 13, ACC, true), lp(4)); c.getChildAt(1).setOnClickListener(v -> askPrice(idx));
+        c.addView(tv("الاستهلاك: " + n(r[0]) + " كيلووات   •   المطلوب: " + n(r[1]) + " ج.م   •   المدفوع: " + n(r[2]) + " ج.م", 13, TXT, false), lp(6));
+        c.addView(tv(status(r[4]) + (r[4] > 0.005 ? "  (" + n(r[3]) + " كيلووات)" : ""), 18, r[4] > 0.005 ? RD : GRN, true), lp(4));
+        LinearLayout bt = new LinearLayout(this);
+        String[] nm = {"＋ استهلاك", "＋ دفعة", "📄 تقرير"};
+        for (int k = 0; k < 3; k++) { final int kk = k; TextView b = tv(nm[k], 13, Color.BLACK, true); b.setGravity(Gravity.CENTER); b.setPadding(dp(10), dp(10), dp(10), dp(10)); b.setBackground(bg(k == 0 ? ACC : k == 1 ? GRN : TXT, 12)); LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(0, -2, 1); q.setMarginEnd(dp(6)); b.setOnClickListener(v -> { if (kk == 0) addUse(idx); else if (kk == 1) addPay(idx); else showReport("تقرير " + p.optString("n"), personReport(p)); }); bt.addView(b, q); }
+        c.addView(bt, lp(10));
+        if (open.contains(idx)) {
+            List<Object[]> rows = new ArrayList<>(); JSONArray ea = p.optJSONArray("e"), pa = p.optJSONArray("pay");
+            for (int i = 0; i < ea.length(); i++) rows.add(new Object[]{ea.optJSONObject(i).optLong("t"), 0, i});
+            for (int i = 0; i < pa.length(); i++) rows.add(new Object[]{pa.optJSONObject(i).optLong("t"), 1, i});
+            Collections.sort(rows, (a, b) -> Long.compare((Long) b[0], (Long) a[0]));
+            c.addView(tv("السجل (ضغطة طويلة تحذف)", 13, SUB, true), lp(12));
+            for (Object[] row : rows) { final boolean pay = (Integer) row[1] == 1; final int k = (Integer) row[2]; String s;
+                if (pay) { JSONObject y = pa.optJSONObject(k); s = "💵 دفعة " + n(y.optDouble("a")) + " ج.م   •   " + DF.format(new Date(y.optLong("t"))); }
+                else { JSONObject e = ea.optJSONObject(k); s = "⚡ من " + n(e.optDouble("f")) + " إلى " + n(e.optDouble("to")) + " = " + n(e.optDouble("k")) + " كيلووات × " + n(e.optDouble("p")) + " = " + n(e.optDouble("k") * e.optDouble("p")) + " ج.م   •   " + DF.format(new Date(e.optLong("t"))); }
+                TextView t = tv(s, 13, TXT, false); t.setPadding(dp(10), dp(8), dp(10), dp(8)); t.setBackground(bg(BG, 10));
+                t.setOnLongClickListener(x -> { new AlertDialog.Builder(this).setMessage("حذف السطر ده؟").setPositiveButton("حذف", (y, w) -> { (pay ? p.optJSONArray("pay") : p.optJSONArray("e")).remove(k); save(); }).setNegativeButton("إلغاء", null).show(); return true; });
+                c.addView(t, lp(5)); }
+            if (rows.isEmpty()) c.addView(tv("لسه مفيش سجل.", 13, SUB, false), lp(6));
+        }
+        body.addView(c, lp(12));
+    }
+
+    interface DateCb { void got(long t); }
+    void pickDate(long init, final DateCb cb) {
+        Calendar c = Calendar.getInstance(); c.setTimeInMillis(init);
+        new DatePickerDialog(this, (v, y, m, d) -> { Calendar z = Calendar.getInstance(); z.set(y, m, d, 12, 0, 0); cb.got(z.getTimeInMillis()); }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show();
     }
     EditText num(String hint) { EditText e = new EditText(this); e.setHint(hint); e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL); e.setSingleLine(true); return e; }
-    void priceMenu() {
-        final String nm = people().optString(cur[tab]);
-        new AlertDialog.Builder(this).setTitle("السعر والشرائح").setItems(new String[]{"سعر ثابت لـ " + nm, "سعر ثابت لكل الأشخاص", "إضافة شريحة لـ " + nm + " (من..إلى..سعر)", "إضافة شريحة لكل الأشخاص", "مسح شرائح " + nm, "مسح شرائح الكل", "مسح سعر " + nm}, (d, w) -> {
-            try {
-                if (w == 0) askPrice(true); else if (w == 1) askPrice(false); else if (w == 2) askTier(true); else if (w == 3) askTier(false);
-                else if (w == 4) { all.remove("tr" + tab + "_" + cur[tab]); save(); } else if (w == 5) { all.remove("tr" + tab + "_d"); save(); } else { all.remove("pr" + tab + "_" + cur[tab]); save(); }
-            } catch (Exception ex) {}
+    LinearLayout form(View... vs) { LinearLayout f = new LinearLayout(this); f.setOrientation(LinearLayout.VERTICAL); f.setPadding(dp(20), dp(10), dp(20), 0); for (View v : vs) f.addView(v, new LinearLayout.LayoutParams(-1, -2)); return f; }
+    TextView dateBtn(final long[] holder) { final TextView t = tv("📅 " + DF.format(new Date(holder[0])) + " (دوس لتغيير التاريخ)", 14, Color.BLUE, true); t.setPadding(0, dp(12), 0, dp(6)); t.setOnClickListener(v -> pickDate(holder[0], x -> { holder[0] = x; t.setText("📅 " + DF.format(new Date(x)) + " (دوس لتغيير التاريخ)"); })); return t; }
+
+    void addPerson() {
+        final EditText nm = new EditText(this); nm.setHint("اسم الشخص"); nm.setSingleLine(true); final EditText pr = num("سعر الكيلو بالجنيه (مثلاً 2.5)");
+        new AlertDialog.Builder(this).setTitle("إضافة شخص").setView(form(nm, pr)).setPositiveButton("حفظ", (x, w) -> { try {
+            String s = nm.getText().toString().trim(); double p = Double.parseDouble(pr.getText().toString().trim()); if (s.isEmpty() || p < 0) throw new Exception();
+            JSONObject o = new JSONObject(); o.put("n", s); o.put("price", p); o.put("e", new JSONArray()); o.put("pay", new JSONArray()); people().put(o); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب الاسم والسعر", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
+    }
+
+    void askPrice(final int idx) {
+        final JSONObject p = people().optJSONObject(idx); final EditText e = num("سعر الكيلو الجديد"); e.setText(n(p.optDouble("price")).replace(",", ""));
+        new AlertDialog.Builder(this).setTitle("سعر الكيلو لـ " + p.optString("n")).setMessage("السعر الجديد يطبق على الاستهلاك اللي تسجله من دلوقتي. القديم يفضل بسعره.").setView(form(e)).setPositiveButton("حفظ", (x, w) -> { try { double v = Double.parseDouble(e.getText().toString().trim()); if (v < 0) return; p.put("price", v); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب رقم", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
+    }
+
+    void addUse(final int idx) {
+        final JSONObject p = people().optJSONObject(idx); JSONArray ea = p.optJSONArray("e"); double last = 0; long lt = 0;
+        for (int i = 0; i < ea.length(); i++) { JSONObject e = ea.optJSONObject(i); if (e.optLong("t") >= lt) { lt = e.optLong("t"); last = e.optDouble("to"); } }
+        final EditText f = num("من كيلو (مثلاً 100)"); if (ea.length() > 0) f.setText(n(last).replace(",", "")); final EditText t = num("إلى كيلو (مثلاً 150)"); final long[] d = {System.currentTimeMillis()};
+        new AlertDialog.Builder(this).setTitle("استهلاك " + p.optString("n")).setMessage("الفرق بين الرقمين بيتضاف لاستهلاكه بسعر " + n(p.optDouble("price")) + " ج.م للكيلو").setView(form(f, t, dateBtn(d))).setPositiveButton("حفظ", (x, w) -> { try {
+            double a = Double.parseDouble(f.getText().toString().trim()), z = Double.parseDouble(t.getText().toString().trim()); if (a < 0 || z <= a) { Toast.makeText(this, "الرقم التاني لازم يكون أكبر من الأول", Toast.LENGTH_LONG).show(); return; }
+            JSONObject e = new JSONObject(); e.put("f", a); e.put("to", z); e.put("k", z - a); e.put("p", p.optDouble("price")); e.put("t", d[0]); p.optJSONArray("e").put(e); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب أرقام", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
+    }
+
+    void addPay(final int idx) {
+        final JSONObject p = people().optJSONObject(idx); double[] r = calc(p); final EditText a = num("المبلغ المدفوع بالجنيه"); if (r[4] > 0.005) a.setHint("المبلغ المدفوع (المطلوب " + n(r[4]) + ")"); final long[] d = {System.currentTimeMillis()};
+        new AlertDialog.Builder(this).setTitle("دفعة من " + p.optString("n")).setView(form(a, dateBtn(d))).setPositiveButton("حفظ", (x, w) -> { try {
+            double v = Double.parseDouble(a.getText().toString().trim()); if (v <= 0) throw new Exception(); JSONObject y = new JSONObject(); y.put("a", v); y.put("t", d[0]); p.optJSONArray("pay").put(y); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب مبلغ", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
+    }
+
+    void personMenu(final int idx) {
+        final JSONObject p = people().optJSONObject(idx);
+        new AlertDialog.Builder(this).setTitle(p.optString("n")).setItems(new String[]{"تغيير الاسم", "حذف الشخص وكل سجله"}, (d, which) -> {
+            if (which == 0) { final EditText e = new EditText(this); e.setText(p.optString("n")); e.setSingleLine(true);
+                new AlertDialog.Builder(this).setTitle("تغيير الاسم").setView(form(e)).setPositiveButton("حفظ", (x, w) -> { String s = e.getText().toString().trim(); if (s.isEmpty()) return; try { p.put("n", s); } catch (Exception ex) {} save(); }).setNegativeButton("إلغاء", null).show();
+            } else new AlertDialog.Builder(this).setMessage("حذف " + p.optString("n") + " وكل استهلاكه ودفعاته؟").setPositiveButton("حذف", (x, w) -> { people().remove(idx); open.clear(); save(); }).setNegativeButton("إلغاء", null).show();
         }).show();
-    }
-    void askPrice(final boolean person) {
-        final EditText e = num("سعر الوحدة بالجنيه");
-        LinearLayout f = new LinearLayout(this); f.setPadding(dp(20), dp(10), dp(20), 0); f.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        new AlertDialog.Builder(this).setTitle(person ? "سعر " + people().optString(cur[tab]) : "السعر لكل الأشخاص").setView(f).setPositiveButton("حفظ", (x, w) -> { try { double v = Double.parseDouble(e.getText().toString().trim()); if (v < 0) return; all.put(person ? "pr" + tab + "_" + cur[tab] : "p" + tab, v); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب رقم", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
-    }
-    void askTier(final boolean person) {
-        final EditText a = num("من (كمية)"), b = num("إلى (اتركه فاضي = بلا حد)"), c = num("سعر الوحدة في الشريحة");
-        LinearLayout f = new LinearLayout(this); f.setOrientation(LinearLayout.VERTICAL); f.setPadding(dp(20), dp(10), dp(20), 0); f.addView(a); f.addView(b); f.addView(c);
-        new AlertDialog.Builder(this).setTitle("شريحة جديدة").setView(f).setPositiveButton("حفظ", (x, w) -> { try {
-            double fr = Double.parseDouble(a.getText().toString().trim()), pr = Double.parseDouble(c.getText().toString().trim()); String bs = b.getText().toString().trim();
-            if (fr < 0 || pr < 0) throw new Exception(); JSONObject o = new JSONObject(); o.put("f", fr); if (!bs.isEmpty()) { double to = Double.parseDouble(bs); if (to <= fr) { Toast.makeText(this, "الحد الأعلى لازم يكون أكبر من البداية", Toast.LENGTH_LONG).show(); return; } o.put("to", to); } o.put("p", pr);
-            String k = person ? "tr" + tab + "_" + cur[tab] : "tr" + tab + "_d"; JSONArray t = all.optJSONArray(k); if (t == null) { t = new JSONArray(); all.put(k, t); }
-            if (person && t.length() == 0) { JSONArray dflt = all.optJSONArray("tr" + tab + "_d"); } t.put(o); save(); } catch (Exception ex) { Toast.makeText(this, "اكتب أرقام صحيحة", Toast.LENGTH_SHORT).show(); } }).setNegativeButton("إلغاء", null).show();
     }
 }
